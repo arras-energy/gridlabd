@@ -53,6 +53,9 @@ protected:
 	int16 first_run_flag[3]; //keeps the system from blowing up on bad initial tap position guess
 	complex check_voltage[3];//Voltage that is being checked against
 	void get_monitored_voltage();  //Function to calculate check_voltage depending on mode
+	void get_monitored_voltage_open_delta(void);	//check_voltage for OPEN_DELTA_ABBC (line-to-line sensing)
+	void init_nr_admittance(void);	//Series resistance used to represent the regulator in NR
+	void update_nr_open_delta_admittance(void);	//Coupled NR admittance matrices for OPEN_DELTA_ABBC
 	bool toggle_reverse_flow[3];
 	bool toggle_reverse_flow_banked;
 	int16 reverse_flow_tap[3];

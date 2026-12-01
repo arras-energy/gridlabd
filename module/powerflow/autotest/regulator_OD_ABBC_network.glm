@@ -1,0 +1,33 @@
+// Shared source and line definitions for the OPEN_DELTA_ABBC regulator autotests
+// (included by test_regulator_*_OD_ABBC*.glm; not a test by itself)
+
+object overhead_line_conductor {
+	name od_phase_conductor;
+	geometric_mean_radius 0.0244;
+	resistance 0.306;
+}
+
+object line_spacing {
+	name od_line_spacing;
+	distance_AB 2.5;
+	distance_BC 4.5;
+	distance_AC 7.0;
+}
+
+object line_configuration {
+	name od_line_config;
+	conductor_A od_phase_conductor;
+	conductor_B od_phase_conductor;
+	conductor_C od_phase_conductor;
+	spacing od_line_spacing;
+}
+
+object node {
+	name FeederNode;
+	phases ABC;
+	bustype SWING;
+	voltage_A +7200.000+0.000j;
+	voltage_B -3600.000-6235.383j;
+	voltage_C -3600.000+6235.383j;
+	nominal_voltage 7200;
+}

@@ -1,0 +1,117 @@
+// Open-delta AB-BC regulator under LINE_DROP_COMP control (NR solver)
+//
+// The OPEN_DELTA_ABBC regulator uses line drop compensation on a 120 V base
+// (power_transducer_ratio 103.92 = 12470/120, current_transducer_ratio 200).
+// Regulator AB uses I_a and the phase A compensator settings; regulator BC uses I_c
+// and the phase B settings (V_cb is compensated, as in Kersting's open-delta model).
+// The settings were chosen so the compensated voltage approximates the line-to-line
+// voltage at the load, so |V_ab| and |V_bc| at LoadNode must be within 12470 V +/- 125 V.
+
+clock {
+	timezone EST+5EDT;
+	starttime '2000-01-01 0:00:00';
+	stoptime '2000-01-01 0:00:01';
+}
+
+module powerflow {
+	solver_method NR;
+}
+module assert;
+
+#set relax_naming_rules=1
+
+#include "../regulator_OD_ABBC_network.glm"
+
+object overhead_line {
+	phases ABC;
+	from FeederNode;
+	to InterNode;
+	length 40000;
+	configuration od_line_config;
+}
+
+object node {
+	name InterNode;
+	phases ABC;
+	nominal_voltage 7200;
+}
+
+object regulator_configuration {
+	name auto_od_config;
+	connect_type OPEN_DELTA_ABBC;
+	raise_taps 16;
+	lower_taps 16;
+	regulation 0.1;
+	Type B;
+	Control LINE_DROP_COMP;
+	band_center 120;
+	band_width 1.5; // approximately two taps
+	power_transducer_ratio 103.92;
+	current_transducer_ratio 200;
+	compensator_r_setting_A 0.38;
+	compensator_x_setting_A 4.16;
+	compensator_r_setting_B 3.49;
+	compensator_x_setting_B 2.43;
+}
+
+object regulator {
+	name Regulator;
+	phases ABC;
+	from InterNode;
+	to TopNode;
+	configuration auto_od_config;
+	object assert {
+		target tap_C;
+		relation ==;
+		value 0;
+	};
+}
+
+object node {
+	name TopNode;
+	phases ABC;
+	nominal_voltage 7200;
+}
+
+object overhead_line {
+	phases ABC;
+	from TopNode;
+	to MiddleNode;
+	length 5000;
+	configuration od_line_config;
+}
+
+object node {
+	name MiddleNode;
+	phases ABC;
+	nominal_voltage 7200;
+}
+
+object overhead_line {
+	phases ABC;
+	from MiddleNode;
+	to LoadNode;
+	length 5000;
+	configuration od_line_config;
+}
+
+object load {
+	name LoadNode;
+	phases ABCD;
+	nominal_voltage 7200;
+	constant_power_A 600000+250000j;
+	constant_power_B 450000+180000j;
+	constant_power_C 500000+200000j;
+	object complex_assert {
+		operation MAGNITUDE;
+		target voltage_AB;
+		value 12470;
+		within 125;
+	};
+	object complex_assert {
+		operation MAGNITUDE;
+		target voltage_BC;
+		value 12470;
+		within 125;
+	};
+}

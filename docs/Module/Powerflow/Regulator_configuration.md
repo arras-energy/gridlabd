@@ -48,6 +48,29 @@ TODO
 
 Designation of connection style
 
+The supported connection styles are:
+
+| `connect_type`    | FBS solver | NR solver | Automatic `Control` modes |
+| ----------------- | ---------- | --------- | ------------------------- |
+| `WYE_WYE`         | yes        | yes       | yes                       |
+| `OPEN_DELTA_ABBC` | yes        | yes       | yes                       |
+| `OPEN_DELTA_BCAC` | no         | no        | no                        |
+| `OPEN_DELTA_CABA` | no         | no        | no                        |
+| `CLOSED_DELTA`    | no         | no        | no                        |
+
+#### Open-delta AB-BC regulators
+
+An `OPEN_DELTA_ABBC` regulator bank consists of two single-phase regulators:
+
+* regulator 1 is connected between phases A and B. It uses `tap_A`, carries line current I_a in its series winding, and uses the phase A compensator settings;
+* regulator 2 is connected between phases B and C. It uses `tap_B`, carries line current I_c in its series winding, and uses the phase B compensator settings.
+
+The input and output line-to-line voltages are related by V_AB = a1 V_ab and V_BC = a2 V_bc, where a1 and a2 are the ratios given by `tap_A` and `tap_B` (Kersting, *Distribution System Modeling and Analysis*, open-delta step-voltage regulators). `tap_C`, `tap_pos_C` and the phase C compensator settings are not used. The regulator object must include phases A, B and C.
+
+Under automatic control, each regulator senses a line-to-line voltage: regulator 1 senses V_ab and regulator 2 senses V_cb. `band_center` and `band_width` are therefore line-to-line values, in volts for `OUTPUT_VOLTAGE` and `REMOTE_NODE`, and on the base given by `power_transducer_ratio` (for example 12470/120) for `LINE_DROP_COMP`. Because the two regulators see currents that are displaced by 30 degrees from the voltages they sense, they usually need different compensator R and X settings. With `control_level BANK`, `PT_phase` and `CT_phase` select regulator 1 (`A`) or regulator 2 (`B`); `C` is rejected. With `control_level INDIVIDUAL` and reverse flow control, regulator 2 uses the flow direction of phase C.
+
+As in the FBS model, the output side of an open-delta regulator is treated as a three-wire circuit: zero-sequence current drawn on the output side is not carried to the input side.
+
 ### `band_center`
 
 ~~~
