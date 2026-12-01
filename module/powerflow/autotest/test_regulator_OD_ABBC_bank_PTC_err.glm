@@ -1,0 +1,87 @@
+// OPEN_DELTA_ABBC regulator bank sensing phase C (NR solver) -- must fail
+//
+// The two regulators of an open-delta AB-BC bank are selected with PT_phase
+// and CT_phase A (regulator AB, tap_A) or B (regulator BC, tap_B).  There is
+// no third regulator, so PT_phase C must be rejected during init.
+
+clock {
+	timezone EST+5EDT;
+	starttime '2000-01-01 0:00:00';
+	stoptime '2000-01-01 0:00:01';
+}
+
+module powerflow {
+	solver_method NR;
+}
+module assert;
+
+#set relax_naming_rules=1
+
+#include "../regulator_OD_ABBC_network.glm"
+
+object regulator_configuration {
+	name bank_od_config;
+	connect_type OPEN_DELTA_ABBC;
+	raise_taps 16;
+	lower_taps 16;
+	regulation 0.1;
+	Type B;
+	Control OUTPUT_VOLTAGE;
+	control_level BANK;
+	PT_phase C;
+	CT_phase A;
+	band_center 12470;
+	band_width 156;
+	tap_pos_A 5;
+	tap_pos_B -3;
+	tap_pos_C 0;
+}
+
+object regulator {
+	name Regulator;
+	phases ABC;
+	from FeederNode;
+	to RegOut;
+	configuration bank_od_config;
+}
+
+object node {
+	name RegOut;
+	phases ABC;
+	nominal_voltage 7200;
+	object complex_assert {
+		operation MAGNITUDE;
+		target voltage_AB;
+		value 12873.05;
+		within 1;
+	};
+	object complex_assert {
+		operation MAGNITUDE;
+		target voltage_BC;
+		value 12241.24;
+		within 1;
+	};
+	object complex_assert {
+		operation MAGNITUDE;
+		target voltage_CA;
+		value 12569.06;
+		within 1;
+	};
+}
+
+object overhead_line {
+	phases ABC;
+	from RegOut;
+	to LoadNode;
+	length 5000;
+	configuration od_line_config;
+}
+
+object load {
+	name LoadNode;
+	phases ABCD;
+	nominal_voltage 7200;
+	constant_power_A 400000+150000j;
+	constant_power_B 300000+100000j;
+	constant_power_C 350000+120000j;
+}

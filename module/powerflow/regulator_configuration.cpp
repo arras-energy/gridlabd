@@ -196,17 +196,29 @@ int regulator_configuration::init(OBJECT *parent)
 			to indicate the value of each tap change.  A typical configuration would include a regulation of 0.1, which
 			leads to a tap change of 0.625% of the band_center voltage. 
 			*/
-		if (connect_type != WYE_WYE)
-			GL_THROW("At this time, only WYE_WYE regulators are supported in automatic control modes.");
+		if (connect_type != WYE_WYE && connect_type != OPEN_DELTA_ABBC)
+			GL_THROW("At this time, only WYE_WYE and OPEN_DELTA_ABBC regulators are supported in automatic control modes.");
 			/* TROUBLESHOOT
-			Unfortunately, at this time, only Wye-Wye connect type transformers are supported in the automatic control
-			mode (LINE_DROP_COMP, OUTPUT_VOLTAGE, or REMOTE_NODE). Future versions should support these objects, but
-			until then, please use MANUAL Control with connect types other than Wye-Wye.
+			Unfortunately, at this time, only Wye-Wye and open-delta (AB-BC) connect type regulators are supported in
+			the automatic control modes (LINE_DROP_COMP, OUTPUT_VOLTAGE, or REMOTE_NODE). Future versions should support
+			the other connect types, but until then, please use MANUAL Control with them.
 			*/
 	}
 
-	if (connect_type != WYE_WYE && solver_method != SM_FBS)
-		GL_THROW("Only WYE_WYE regulator connections are fully supported in FBS & NR solvers at this time.");
+	if (connect_type == OPEN_DELTA_ABBC && control_level == BANK)
+	{
+		if (PT_phase == PHASE_C || CT_phase == PHASE_C)
+			GL_THROW("OPEN_DELTA_ABBC regulators in BANK control_level must use PT_phase and CT_phase A (regulator AB) or B (regulator BC).");
+			/* TROUBLESHOOT
+			An open-delta AB-BC regulator bank consists of two single-phase regulators.  The regulator connected
+			between phases A and B uses tap_A and is selected for sensing with phase A.  The regulator connected
+			between phases B and C uses tap_B and is selected for sensing with phase B.  There is no third regulator
+			to sense, so phase C cannot be used for PT_phase or CT_phase.
+			*/
+	}
+
+	if (connect_type != WYE_WYE && connect_type != OPEN_DELTA_ABBC && solver_method != SM_FBS)
+		GL_THROW("Only WYE_WYE and OPEN_DELTA_ABBC regulator connections are supported in the NR solver at this time.");
 
 	if (solver_method == SM_GS)
 		GL_THROW("Regulators are not supported in the Gauss-Seidel solver method.");

@@ -202,36 +202,22 @@ int regulator::init(OBJECT *parent)
 
 			if (solver_method == SM_NR)
 			{
-				if(regulator_resistance == 0.0){
-					warning("Regulator:%s regulator_resistance has been set to zero. This will result singular matrix. Setting to the global default.",obj->name);
-					/*  TROUBLESHOOT
-					Under Newton-Raphson solution method the impedance matrix cannot be a singular matrix for the inversion process.
-					Change the value of regulator_resistance to something small but larger that zero.
-					*/
-				}
-				if(regulator_resistance < 0.0){
-					regulator_resistance = default_resistance;
-				}
-				SpecialLnk = REGULATOR;
-				//complex Izt = complex(1,0) / zt;
-				if (has_phase(PHASE_A))
-				{
-					base_admittance_mat[0][0] = complex(1.0/regulator_resistance,0.0);
-					b_mat[0][0] = regulator_resistance;
-				}
-				if (has_phase(PHASE_B))
-				{
-					base_admittance_mat[1][1] = complex(1.0/regulator_resistance,0.0);
-					b_mat[1][1] = regulator_resistance;
-				}
-				if (has_phase(PHASE_C))
-				{
-					base_admittance_mat[2][2] = complex(1.0/regulator_resistance,0.0);
-					b_mat[2][2] = regulator_resistance;
-				}
+				init_nr_admittance();
 			}
 			break;
 		case regulator_configuration::OPEN_DELTA_ABBC:
+			// An open-delta AB-BC bank is two single-phase regulators, one connected between phases A and B
+			// (tap_A, series winding in line A) and one connected between phases B and C (tap_B, series winding
+			// in line C), so all three phases are required.  tap_C is not used.
+			if (!has_phase(PHASE_A) || !has_phase(PHASE_B) || !has_phase(PHASE_C))
+			{
+				GL_THROW("Regulator:%s OPEN_DELTA_ABBC connections require phases A, B and C",obj->name?obj->name:"unnamed");
+				/*  TROUBLESHOOT
+				An open-delta AB-BC regulator is connected between phases A-B and B-C, so the regulator object
+				must include phases A, B and C.  Add the missing phases or use a WYE_WYE configuration.
+				*/
+			}
+
 			d_mat[0][0] = complex(1,0) / a_mat[0][0];
 			d_mat[1][0] = complex(-1,0) / a_mat[0][0];
 			d_mat[1][2] = complex(-1,0) / a_mat[1][1];
@@ -244,12 +230,10 @@ int regulator::init(OBJECT *parent)
 			multiply(W_mat,tmp_mat,tmp_mat1);
 			multiply(tmp_mat1,D_mat,A_mat);
 
-			warning("Only WYE-WYE configurations are working in either Newton-Raphson or non-Manual controls");
-			/*  TROUBLESHOOT
-			For this portion of development, only WYE-WYE configurations are fully supported.  Later implementations
-			will include support for other regulator configurations.  As it stands, WYE-WYE regulators work in SM_NR 
-			for both Manual and Automatic controls, while OPEN_DELTA_ABBC is only supported in single powerflow simulations.
-			*/
+			if (solver_method == SM_NR)
+			{
+				init_nr_admittance();	// coupled NR matrices are formed in presync, once the NR branch storage exists
+			}
 			break;
 		case regulator_configuration::OPEN_DELTA_BCAC:
 			throw "Regulator connect type not supported yet";
@@ -345,6 +329,75 @@ int regulator::init(OBJECT *parent)
 	return result;
 }
 
+/** Set up the series resistance used to represent the regulator in the NR solver
+
+	Each phase of the regulator output is modeled as an ideal voltage ratio in series
+	with regulator_resistance, so base_admittance_mat is diagonal.
+ **/
+void regulator::init_nr_admittance(void)
+{
+	OBJECT *obj = THISOBJECTHDR;
+
+	if(regulator_resistance == 0.0){
+		warning("Regulator:%s regulator_resistance has been set to zero. This will result singular matrix. Setting to the global default.",obj->name);
+		/*  TROUBLESHOOT
+		Under Newton-Raphson solution method the impedance matrix cannot be a singular matrix for the inversion process.
+		Change the value of regulator_resistance to something small but larger that zero.
+		*/
+	}
+	if(regulator_resistance < 0.0){
+		regulator_resistance = default_resistance;
+	}
+	SpecialLnk = REGULATOR;
+	if (has_phase(PHASE_A))
+	{
+		base_admittance_mat[0][0] = complex(1.0/regulator_resistance,0.0);
+		b_mat[0][0] = regulator_resistance;
+	}
+	if (has_phase(PHASE_B))
+	{
+		base_admittance_mat[1][1] = complex(1.0/regulator_resistance,0.0);
+		b_mat[1][1] = regulator_resistance;
+	}
+	if (has_phase(PHASE_C))
+	{
+		base_admittance_mat[2][2] = complex(1.0/regulator_resistance,0.0);
+		b_mat[2][2] = regulator_resistance;
+	}
+}
+
+/** Form the NR admittance matrices of an open-delta regulator from A_mat and d_mat
+
+	With Y = base_admittance_mat, the output current is I_out = Y (A V_from - V_to) and
+	the input current is I_in = d I_out.  In the NR convention used by link_object
+	(Ybus[from][from] += YSfrom, Ybus[to][to] += YSto, Ybus[from][to] = -From_Y,
+	Ybus[to][from] = -To_Y) this gives
+
+		YSto = Y, To_Y = Y A, From_Y = d Y, YSfrom = d Y A
+
+	For a WYE_WYE regulator (A = d = diag(1/a)) these reduce to the matrices formed
+	in presync for that connection.  As in the FBS model, the output side is assumed
+	to be a three-wire circuit: zero-sequence output current is not carried to the input.
+ **/
+void regulator::update_nr_open_delta_admittance(void)
+{
+	complex Ytemp[3][3];
+	int jindex, kindex;
+
+	multiply(base_admittance_mat,A_mat,To_Y);		// To_Y = Y A
+	multiply(d_mat,base_admittance_mat,From_Y);		// From_Y = d Y
+	multiply(From_Y,A_mat,Ytemp);					// YSfrom = d Y A
+
+	for (jindex=0; jindex<3; jindex++)
+	{
+		for (kindex=0; kindex<3; kindex++)
+		{
+			YSto[jindex*3+kindex] = base_admittance_mat[jindex][kindex];
+			YSfrom[jindex*3+kindex] = Ytemp[jindex][kindex];
+		}
+	}
+}
+
 
 TIMESTAMP regulator::presync(TIMESTAMP t0) 
 {
@@ -388,7 +441,7 @@ TIMESTAMP regulator::presync(TIMESTAMP t0)
 
 			get_monitored_voltage();
 
-			if (pConfig->connect_type == pConfig->WYE_WYE)
+			if ((pConfig->connect_type == pConfig->WYE_WYE) || (pConfig->connect_type == pConfig->OPEN_DELTA_ABBC))
 			{	
 				//Update first run flag - special solver during first time solved.
 				if ((first_run_flag[0] + first_run_flag[1] + first_run_flag[2]) < 3 ) {
@@ -552,8 +605,8 @@ TIMESTAMP regulator::presync(TIMESTAMP t0)
 			else
 				GL_THROW("Specified connect type is not supported in automatic modes at this time.");
 				/* TROUBLESHOOT
-				At this time only WYE-WYE regulators are supported in automatic control modes. 
-				OPEN_DELTA_ABBC will only work in MANUAL control mode and in FBS at this time.
+				At this time only WYE-WYE and OPEN_DELTA_ABBC regulators are supported in automatic control modes.
+				Other connect types will only work in MANUAL control mode and in FBS at this time.
 				*/
 		}
 
@@ -572,7 +625,7 @@ TIMESTAMP regulator::presync(TIMESTAMP t0)
 
 			get_monitored_voltage();
 
-			if (pConfig->connect_type == pConfig->WYE_WYE)
+			if ((pConfig->connect_type == pConfig->WYE_WYE) || (pConfig->connect_type == pConfig->OPEN_DELTA_ABBC))
 			{	
 				//Update first run flag - special solver during first time solved.
 				if (first_run_flag[0] < 1)
@@ -728,10 +781,7 @@ TIMESTAMP regulator::presync(TIMESTAMP t0)
 			}
 			else
 				GL_THROW("Specified connect type is not supported in automatic modes at this time.");
-				/* TROUBLESHOOT
-				At this time only WYE-WYE regulators are supported in automatic control modes. 
-				OPEN_DELTA_ABBC will only work in MANUAL control mode and in FBS at this time.
-				*/
+				//Defined above
 		}
 		
 	}
@@ -786,6 +836,13 @@ TIMESTAMP regulator::presync(TIMESTAMP t0)
 		complex Yto[3][3];
 		complex Yfrom[3][3];
 
+		if (pConfig->connect_type == pConfig->OPEN_DELTA_ABBC)
+		{
+			//Phases are coupled through A_mat and d_mat
+			update_nr_open_delta_admittance();
+		}
+		else
+		{
 		//Pre-admittancized matrix
 		equalm(base_admittance_mat,Yto);
 
@@ -824,6 +881,7 @@ TIMESTAMP regulator::presync(TIMESTAMP t0)
 		}
 		//multiply(invratio,Yto,To_Y);		//Incorporate turns ratio information into line's admittance matrix.
 		//multiply(voltage_ratio,Yfrom,From_Y); //Scales voltages to same "level" for GS //uncomment me
+		}//End WYE_WYE matrices
 
 		//Only perform update if a tap has changed.  Since the link calculations are replicated here and it directly
 		//accesses the NR memory space, this won't cause any issues.
@@ -861,7 +919,10 @@ TIMESTAMP regulator::presync(TIMESTAMP t0)
 		//Defined above
 	}
 
-	if (tap[2] == pConfig->raise_taps && has_phase(PHASE_C))
+	//Open-delta AB-BC banks only have two regulators (tap_A and tap_B), so tap_C limits are not checked
+	bool has_tap_C = has_phase(PHASE_C) && (pConfig->connect_type != pConfig->OPEN_DELTA_ABBC);
+
+	if (tap[2] == pConfig->raise_taps && has_tap_C)
 	{
 		phaseWarn='C';	//Just so troubleshoot is generic
 
@@ -888,7 +949,7 @@ TIMESTAMP regulator::presync(TIMESTAMP t0)
 		//Defined above
 	}
 
-	if (tap[2] == -pConfig->lower_taps && has_phase(PHASE_C))
+	if (tap[2] == -pConfig->lower_taps && has_tap_C)
 	{
 		phaseWarn='C';	//Just so troubleshoot is generic
 
@@ -1035,27 +1096,42 @@ TIMESTAMP regulator::postsync(TIMESTAMP t0)
 			for (i = 0; i < 3; i++) {
 				new_reverse_flow_action[i] = false;
 			}
+
+			//Reverse flow seen by each individually controlled regulator.  In an open-delta AB-BC bank the
+			//regulator on tap_B is connected between phases B and C with its series winding in line C.
+			bool reverse_flow[3];
+			reverse_flow[0] = ((flow_direction & FD_A_MASK) == FD_A_REVERSE);
+			if (pConfig->connect_type == pConfig->OPEN_DELTA_ABBC)
+			{
+				reverse_flow[1] = ((flow_direction & FD_C_MASK) == FD_C_REVERSE);
+				reverse_flow[2] = false;
+			}
+			else
+			{
+				reverse_flow[1] = ((flow_direction & FD_B_MASK) == FD_B_REVERSE);
+				reverse_flow[2] = ((flow_direction & FD_C_MASK) == FD_C_REVERSE);
+			}
 			if (pConfig->reverse_flow_control == pConfig->LOCK_NEUTRAL) {
 				if (pConfig->control_level == pConfig->INDIVIDUAL) {
-					if ((flow_direction & FD_A_MASK) == FD_A_REVERSE && !toggle_reverse_flow[0]) {// Phase A power in reverse
+					if (reverse_flow[0] && !toggle_reverse_flow[0]) {// Phase A power in reverse
 						toggle_reverse_flow[0] = true;
 						reverse_flow_tap[0] = 0;
 						new_reverse_flow_action[0] = true;
-					} else if ((flow_direction & FD_A_MASK) != FD_A_REVERSE && toggle_reverse_flow[0]) {
+					} else if (!reverse_flow[0] && toggle_reverse_flow[0]) {
 						toggle_reverse_flow[0] = false;
 					}
-					if ((flow_direction & FD_B_MASK) == FD_B_REVERSE && !toggle_reverse_flow[1]) {// Phase A power in reverse
+					if (reverse_flow[1] && !toggle_reverse_flow[1]) {// Phase A power in reverse
 						toggle_reverse_flow[1] = true;
 						reverse_flow_tap[1] = 0;
 						new_reverse_flow_action[1] = true;
-					} else if ((flow_direction & FD_B_MASK) != FD_B_REVERSE && toggle_reverse_flow[1]) {
+					} else if (!reverse_flow[1] && toggle_reverse_flow[1]) {
 						toggle_reverse_flow[1] = false;
 					}
-					if ((flow_direction & FD_C_MASK) == FD_C_REVERSE && !toggle_reverse_flow[2]) {// Phase A power in reverse
+					if (reverse_flow[2] && !toggle_reverse_flow[2]) {// Phase A power in reverse
 						toggle_reverse_flow[2] = true;
 						reverse_flow_tap[2] = 0;
 						new_reverse_flow_action[2] = true;
-					} else if ((flow_direction & FD_C_MASK) != FD_C_REVERSE && toggle_reverse_flow[2]) {
+					} else if (!reverse_flow[2] && toggle_reverse_flow[2]) {
 						toggle_reverse_flow[2] = false;
 					}
 				} else if (pConfig->control_level == pConfig->BANK) {
@@ -1073,25 +1149,25 @@ TIMESTAMP regulator::postsync(TIMESTAMP t0)
 				}
 			} else if (pConfig->reverse_flow_control == pConfig->LOCK_CURRENT) {
 				if (pConfig->control_level == pConfig->INDIVIDUAL) {
-					if ((flow_direction & FD_A_MASK) == FD_A_REVERSE && !toggle_reverse_flow[0]) {// Phase A power in reverse
+					if (reverse_flow[0] && !toggle_reverse_flow[0]) {// Phase A power in reverse
 						toggle_reverse_flow[0] = true;
 						reverse_flow_tap[0] = tap[0];
 						new_reverse_flow_action[0] = true;
-					} else if ((flow_direction & FD_A_MASK) != FD_A_REVERSE && toggle_reverse_flow[0]) {
+					} else if (!reverse_flow[0] && toggle_reverse_flow[0]) {
 						toggle_reverse_flow[0] = false;
 					}
-					if ((flow_direction & FD_B_MASK) == FD_B_REVERSE && !toggle_reverse_flow[1]) {// Phase A power in reverse
+					if (reverse_flow[1] && !toggle_reverse_flow[1]) {// Phase A power in reverse
 						toggle_reverse_flow[1] = true;
 						reverse_flow_tap[1] = tap[1];
 						new_reverse_flow_action[1] = true;
-					} else if ((flow_direction & FD_B_MASK) != FD_B_REVERSE && toggle_reverse_flow[1]) {
+					} else if (!reverse_flow[1] && toggle_reverse_flow[1]) {
 						toggle_reverse_flow[1] = false;
 					}
-					if ((flow_direction & FD_C_MASK) == FD_C_REVERSE && !toggle_reverse_flow[2]) {// Phase A power in reverse
+					if (reverse_flow[2] && !toggle_reverse_flow[2]) {// Phase A power in reverse
 						toggle_reverse_flow[2] = true;
 						reverse_flow_tap[2] = tap[2];
 						new_reverse_flow_action[2] = true;
-					} else if ((flow_direction & FD_C_MASK) != FD_C_REVERSE && toggle_reverse_flow[2]) {
+					} else if (!reverse_flow[2] && toggle_reverse_flow[2]) {
 						toggle_reverse_flow[2] = false;
 					}
 				} else if (pConfig->control_level == pConfig->BANK) {
@@ -1238,6 +1314,12 @@ void regulator::get_monitored_voltage()
 	regulator_configuration *pConfig = OBJECTDATA(configuration, regulator_configuration);
 	node *pTo = OBJECTDATA(to, node);
 
+	if (pConfig->connect_type == pConfig->OPEN_DELTA_ABBC)
+	{
+		get_monitored_voltage_open_delta();
+		return;
+	}
+
 	int testval = (int)(pConfig->Control);
 	switch (testval)
 	{
@@ -1381,6 +1463,95 @@ void regulator::get_monitored_voltage()
 		default:
 			break;
 
+	}
+}
+
+/** Calculate check_voltage for an open-delta AB-BC regulator bank
+
+	The bank consists of two single-phase regulators that sense line-to-line voltages:
+	 - regulator 1 (tap_A) is connected between phases A and B, senses V_ab and carries
+	   line current I_a in its series winding (compensator settings for phase A);
+	 - regulator 2 (tap_B) is connected between phases B and C, senses V_cb and carries
+	   line current I_c in its series winding (compensator settings for phase B).
+	V_cb (rather than V_bc) is used so that the line drop compensator of regulator 2 combines
+	the voltage and current of the same winding (Kersting, Distribution System Modeling and
+	Analysis, open-delta regulators).  band_center and band_width are therefore compared with
+	line-to-line voltages (divided by power_transducer_ratio in LINE_DROP_COMP mode).
+	There is no third regulator, so check_voltage[2] is held at band_center under INDIVIDUAL
+	control and tap_C does not change.
+ **/
+void regulator::get_monitored_voltage_open_delta(void)
+{
+	regulator_configuration *pConfig = OBJECTDATA(configuration, regulator_configuration);
+	complex vln[3], sense[2];
+	int k;
+
+	if (pConfig->Control == pConfig->REMOTE_NODE)
+	{
+		node *RNode = OBJECTDATA(RemoteNode,node);
+		for (k = 0; k < 3; k++)
+			vln[k] = RNode->voltage[k];
+	}
+	else
+	{
+		node *pTo = OBJECTDATA(to, node);
+		for (k = 0; k < 3; k++)
+			vln[k] = pTo ? pTo->voltage[k] : complex(0.0,0.0);
+	}
+
+	//Line-to-line voltages across each regulator
+	volt[0] = vln[0] - vln[1];	//V_ab
+	volt[1] = vln[2] - vln[1];	//V_cb
+	volt[2] = 0.0;
+
+	if (pConfig->Control == pConfig->LINE_DROP_COMP)
+	{
+		//Series winding (output) currents: I_a = a1 I_A and I_c = a2 I_C, from d_mat
+		curr[0] = current_in[0] * a_mat[0][0];
+		curr[1] = current_in[2] * a_mat[1][1];
+		curr[2] = 0.0;
+
+		for (k = 0; k < 2; k++)
+			V2[k] = volt[k] / ((double) pConfig->PT_ratio);
+		V2[2] = 0.0;
+
+		if ((double) pConfig->CT_ratio != 0.0)
+		{
+			if (pConfig->control_level == pConfig->BANK)
+			{
+				//Voltage from the PT regulator, current from the CT regulator
+				int vk = (pConfig->PT_phase == PHASE_B) ? 1 : 0;
+				int ck = (pConfig->CT_phase == PHASE_B) ? 1 : 0;
+				sense[0] = sense[1] = V2[vk] - (curr[ck] / (double) pConfig->CT_ratio) * complex(pConfig->ldc_R_V[ck], pConfig->ldc_X_V[ck]);
+			}
+			else
+			{
+				for (k = 0; k < 2; k++)
+					sense[k] = V2[k] - (curr[k] / (double) pConfig->CT_ratio) * complex(pConfig->ldc_R_V[k], pConfig->ldc_X_V[k]);
+			}
+		}
+		else
+		{
+			sense[0] = V2[0];
+			sense[1] = V2[1];
+		}
+	}
+	else	//OUTPUT_VOLTAGE or REMOTE_NODE
+	{
+		sense[0] = volt[0];
+		sense[1] = volt[1];
+	}
+
+	if (pConfig->control_level == pConfig->BANK)
+	{
+		int vk = (pConfig->PT_phase == PHASE_B) ? 1 : 0;
+		check_voltage[0] = check_voltage[1] = check_voltage[2] = sense[vk];
+	}
+	else
+	{
+		check_voltage[0] = sense[0];
+		check_voltage[1] = sense[1];
+		check_voltage[2] = complex(pConfig->band_center,0.0);	//No third regulator - keep it in band
 	}
 }
 

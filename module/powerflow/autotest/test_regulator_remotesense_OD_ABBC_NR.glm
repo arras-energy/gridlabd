@@ -1,0 +1,108 @@
+// Open-delta AB-BC regulator under REMOTE_NODE control (NR solver)
+//
+// The OPEN_DELTA_ABBC regulator senses the line-to-line voltages at the load
+// (sense_node LoadNode).  |V_ab| and |V_bc| at LoadNode must be within 12470 V +/- 78 V.
+
+clock {
+	timezone EST+5EDT;
+	starttime '2000-01-01 0:00:00';
+	stoptime '2000-01-01 0:00:01';
+}
+
+module powerflow {
+	solver_method NR;
+}
+module assert;
+
+#set relax_naming_rules=1
+
+#include "../regulator_OD_ABBC_network.glm"
+
+object overhead_line {
+	phases ABC;
+	from FeederNode;
+	to InterNode;
+	length 40000;
+	configuration od_line_config;
+}
+
+object node {
+	name InterNode;
+	phases ABC;
+	nominal_voltage 7200;
+}
+
+object regulator_configuration {
+	name auto_od_config;
+	connect_type OPEN_DELTA_ABBC;
+	raise_taps 16;
+	lower_taps 16;
+	regulation 0.1;
+	Type B;
+	Control REMOTE_NODE;
+	band_center 12470;
+	band_width 156; // approximately two taps
+}
+
+object regulator {
+	name Regulator;
+	phases ABC;
+	from InterNode;
+	to TopNode;
+	configuration auto_od_config;
+	sense_node LoadNode;
+	object assert {
+		target tap_C;
+		relation ==;
+		value 0;
+	};
+}
+
+object node {
+	name TopNode;
+	phases ABC;
+	nominal_voltage 7200;
+}
+
+object overhead_line {
+	phases ABC;
+	from TopNode;
+	to MiddleNode;
+	length 5000;
+	configuration od_line_config;
+}
+
+object node {
+	name MiddleNode;
+	phases ABC;
+	nominal_voltage 7200;
+}
+
+object overhead_line {
+	phases ABC;
+	from MiddleNode;
+	to LoadNode;
+	length 5000;
+	configuration od_line_config;
+}
+
+object load {
+	name LoadNode;
+	phases ABCD;
+	nominal_voltage 7200;
+	constant_power_A 600000+250000j;
+	constant_power_B 450000+180000j;
+	constant_power_C 500000+200000j;
+	object complex_assert {
+		operation MAGNITUDE;
+		target voltage_AB;
+		value 12470;
+		within 78;
+	};
+	object complex_assert {
+		operation MAGNITUDE;
+		target voltage_BC;
+		value 12470;
+		within 78;
+	};
+}

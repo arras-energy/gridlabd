@@ -59,7 +59,16 @@ GLM:
 
 # Description
 
-TODO
+The `regulator` link models a step-voltage regulator whose connection, control
+mode and tap step are given by its [[/Module/Powerflow/Regulator_configuration]].
+`WYE_WYE` regulators use one tap per phase. `OPEN_DELTA_ABBC` regulators are two
+single-phase regulators, connected between phases A-B (`tap_A`) and B-C (`tap_B`);
+they need phases A, B and C, and `tap_C` has no effect on them. See
+[[/Module/Powerflow/Regulator_configuration]] for the supported connections in
+each solver and for how open-delta regulators sense voltage.
+
+In the NR solver each phase of the regulator output is modeled as the ideal
+voltage ratio in series with `regulator_resistance`.
 
 ## Properties
 

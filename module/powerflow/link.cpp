@@ -3577,7 +3577,7 @@ int link_object::CurrentCalculation(int nodecall)
 			complex current_temp[6];
 			complex shunt_current_val[6];
 			complex invsquared;
-			int jindex;
+			int jindex, kindex;
 			bool flock;	//Flags to know if from side needs locking
 
 			//Check our in-pass - see who called us - children will never call us, so checking "from" explicitly is unnecessary (error it)
@@ -3875,48 +3875,23 @@ int link_object::CurrentCalculation(int nodecall)
 			}//end normal transformers
 			else if (SpecialLnk == REGULATOR)
 			{
-				//(-a*Vout+Vin)
-				vtemp[0] = fnode->voltage[0]-
-						   a_mat[0][0]*tnode->voltage[0]-
-						   a_mat[0][1]*tnode->voltage[1]-
-						   a_mat[0][2]*tnode->voltage[2];
-
-				vtemp[1] = fnode->voltage[1]-
-						   a_mat[1][0]*tnode->voltage[0]-
-						   a_mat[1][1]*tnode->voltage[1]-
-						   a_mat[1][2]*tnode->voltage[2];
-
-				vtemp[2] = fnode->voltage[2]-
-						   a_mat[2][0]*tnode->voltage[0]-
-						   a_mat[2][1]*tnode->voltage[1]-
-						   a_mat[2][2]*tnode->voltage[2];
-
-				if ((NR_branchdata[NR_branch_reference].phases & 0x04) == 0x04)	//A
+				//Output current I_out = Y (A Vin - Vout) = To_Y Vin - YSto Vout, where Y is the regulator
+				//series admittance (see regulator::update_nr_open_delta_admittance).  For a WYE_WYE regulator
+				//this equals From_Y (Vin - a Vout); the general form also covers coupled (open-delta) regulators.
+				for (jindex=0; jindex<3; jindex++)
 				{
-					current_out[0] = From_Y[0][0]*vtemp[0]+
-									 From_Y[0][1]*vtemp[1]+
-									 From_Y[0][2]*vtemp[2];
+					if ((NR_branchdata[NR_branch_reference].phases & (0x04 >> jindex)) == (0x04 >> jindex))
+					{
+						current_out[jindex] = complex(0.0,0.0);
+						for (kindex=0; kindex<3; kindex++)
+						{
+							current_out[jindex] += To_Y[jindex][kindex]*fnode->voltage[kindex] -
+												   YSto[jindex*3+kindex]*tnode->voltage[kindex];
+						}
+					}
+					else
+						current_out[jindex] = 0.0;
 				}
-				else
-					current_out[0] = 0.0;
-
-				if ((NR_branchdata[NR_branch_reference].phases & 0x02) == 0x02)	//B
-				{
-					current_out[1] = From_Y[1][0]*vtemp[0]+
-									 From_Y[1][1]*vtemp[1]+
-									 From_Y[1][2]*vtemp[2];
-				}
-				else
-					current_out[1] = 0.0;
-
-				if ((NR_branchdata[NR_branch_reference].phases & 0x01) == 0x01)	//C
-				{
-					current_out[2] = From_Y[2][0]*vtemp[0]+
-									From_Y[2][1]*vtemp[1]+
-									From_Y[2][2]*vtemp[2];
-				}
-				else
-					current_out[2] = 0.0;
 
 				//Calculate current_in based on current_out (backwards, isn't it?)
 				if ((NR_branchdata[NR_branch_reference].phases & 0x04) == 0x04)	//A

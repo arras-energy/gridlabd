@@ -1,0 +1,82 @@
+// OPEN_DELTA_ABBC regulator on only two phases (NR solver) -- must fail
+//
+// An open-delta AB-BC regulator is connected between phases A-B and B-C,
+// so the regulator object must include phases A, B and C.  This model
+// connects it on phases A and B only and must be rejected during init.
+
+clock {
+	timezone EST+5EDT;
+	starttime '2000-01-01 0:00:00';
+	stoptime '2000-01-01 0:00:01';
+}
+
+module powerflow {
+	solver_method NR;
+}
+module assert;
+
+#set relax_naming_rules=1
+
+#include "../regulator_OD_ABBC_network.glm"
+
+object regulator_configuration {
+	name manual_od_config;
+	connect_type OPEN_DELTA_ABBC;
+	raise_taps 16;
+	lower_taps 16;
+	regulation 0.1;
+	Type B;
+	Control MANUAL;
+	tap_pos_A 5;
+	tap_pos_B -3;
+	tap_pos_C 0;
+}
+
+object regulator {
+	name Regulator;
+	phases AB;
+	from FeederNode;
+	to RegOut;
+	configuration manual_od_config;
+}
+
+object node {
+	name RegOut;
+	phases ABC;
+	nominal_voltage 7200;
+	object complex_assert {
+		operation MAGNITUDE;
+		target voltage_AB;
+		value 12873.05;
+		within 1;
+	};
+	object complex_assert {
+		operation MAGNITUDE;
+		target voltage_BC;
+		value 12241.24;
+		within 1;
+	};
+	object complex_assert {
+		operation MAGNITUDE;
+		target voltage_CA;
+		value 12569.06;
+		within 1;
+	};
+}
+
+object overhead_line {
+	phases ABC;
+	from RegOut;
+	to LoadNode;
+	length 5000;
+	configuration od_line_config;
+}
+
+object load {
+	name LoadNode;
+	phases ABCD;
+	nominal_voltage 7200;
+	constant_power_A 400000+150000j;
+	constant_power_B 300000+100000j;
+	constant_power_C 350000+120000j;
+}
